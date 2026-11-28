@@ -256,6 +256,31 @@ p { margin: 0; }
 .prose h2 { font-size: 24px; margin-top: 40px; }
 .prose ul { padding-left: 20px; margin: 12px 0 0; display: grid; gap: 10px; color: var(--text-2); }
 
+/* Requests */
+.ask { max-width: 720px; margin: 0 auto; padding: 0 22px 96px; }
+.ask .stores { justify-content: center; }
+.prose .notice { margin-left: 0; margin-right: 0; }
+.prose a.button { text-decoration: none; }
+.prose .actions .button { flex: 0 1 auto; }
+.request-form { margin-top: 32px; }
+.request-form label { display: block; font-weight: 600; }
+.request-form input { width: 100%; margin-top: 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid #86868b; background: var(--bg-2); color: var(--text); font: inherit; }
+.request-form .button { margin-top: 20px; }
+.request-note-label { margin-top: 20px; font-size: 15px; color: var(--text-2); }
+.request-note { margin: 8px 0 0; padding: 14px 18px; border-left: 4px solid var(--line); background: var(--bg-2); border-radius: 0 var(--radius-s) var(--radius-s) 0; font-size: 21px; overflow-wrap: anywhere; }
+.request-empty { margin-top: 12px; padding: 28px 18px; text-align: center; color: var(--text-2); background: var(--bg-2); border-radius: var(--radius-s); }
+.prose ul.request-photos { list-style: none; padding: 0; gap: 16px; color: var(--text); }
+.request-photo { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 18px; padding: 16px; background: var(--bg-2); border-radius: var(--radius-s); }
+.request-thumb img { display: block; width: 100%; height: auto; max-height: 220px; object-fit: contain; border-radius: 10px; background: var(--surface); }
+.request-photo-text { display: grid; gap: 6px; align-content: start; font-size: 15px; }
+.request-photo-text .badge { justify-self: start; }
+/* On the grey card the green tint is too weak for the green text (WCAG 1.4.3). */
+.request-photo .badge-verified { background: var(--surface); }
+.request-photo-phone { color: var(--text-2); }
+.request-steps { padding-left: 22px; margin: 12px 0 0; display: grid; gap: 16px; }
+.request-steps .stores, .request-steps .soon { margin-top: 10px; }
+@media (max-width: 520px) { .request-photo { grid-template-columns: 1fr; } }
+
 .footer { border-top: 1px solid var(--line); background: var(--bg-2); }
 .footer-inner { max-width: 1080px; margin: 0 auto; padding: 20px 22px 28px; display: flex; align-items: center; gap: 22px; font-size: 13px; color: var(--text-2); flex-wrap: wrap; }
 .footer-inner span { margin-right: auto; }

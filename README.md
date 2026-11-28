@@ -36,6 +36,15 @@ Anyone can then open the link, or drop a copy of the photo on the website
 cropped, mirrored, turned or screenshotted copy, and says "looks like", never
 "verified", for those.
 
+**Ask for a verified photo.** A person who needs a photo from someone else
+(a seller, a host, a landlord) makes a request on the website (`/request`) and
+sends its link. The other person opens the link, opens the request in the app
+and takes the photo. The request page `/r/<id>` then shows the photo, its
+proof, and how long after the request the server received it. The app names
+the request when it gets the single-use number, so the device check covers the
+request too. The link is the only key: anyone who has it can read the request,
+see its photos and add a photo.
+
 ## What is open, and the one part that is not
 
 Everything in this list is in this repository:
@@ -190,6 +199,7 @@ Verified photos are public, so someone must read the reports.
 npm run moderate -w apps/server -- reports            # open reports, most reported first
 npm run moderate -w apps/server -- remove <photoId>   # take a proof down (also for e-mailed requests)
 npm run moderate -w apps/server -- dismiss <photoId>  # close the reports of a photo that stays
+npm run moderate -w apps/server -- remove-request <requestId>   # delete a request: its link and its text
 ```
 
 The same tool is in the Docker image: `node apps/server/dist/moderate.js reports`.
@@ -231,6 +241,13 @@ migration 005).
   a possible match it also sends one on/off value for each of 2,304 grid cells
   and how the file sits on the photo. The server compares those values with
   the stored photo and decides. It names no photo before that.
+- **Requests ride on the nonce.** The app sends the request ID with the call
+  for the single-use number, and the server stores it with that number. The
+  number is in the hash that the phone signs, so no part of the upload names a
+  request that the device check does not cover, and the binding hash did not
+  change. The receipt holds a SHA-256 of the request ID, not the ID: a proof
+  link must not give away the request link. A request states only what the
+  server knows: the time between the request and the upload.
 - **Abuse limits.** One upload at a time for each install, two for each client
   address, a cap for each instance. Uploads with no device check stop before
   any image decode. Every Google (Play Integrity) call is booked against a
@@ -268,7 +285,14 @@ migration 005).
    service on the phone that opens the link). These go away with an Expo
    upgrade. The server, the website and the shared code have none, and CI
    checks that they stay that way.
-10. **Accepted risks.** [docs/REVIEW-CONTRACT.md](docs/REVIEW-CONTRACT.md) lists
+10. **Requests.** A request has no owner and no password: its link is the
+    key, for seven days and at most ten photos. The request page shows how
+    long after the request the server received a photo. It does not show that
+    the shot was taken after the request: a shot can be up to five minutes old
+    when it arrives (see 7). The note is free text from a stranger; the
+    operator can delete a request (`remove-request`), and there is no report
+    button for one. No store build has this feature yet.
+11. **Accepted risks.** [docs/REVIEW-CONTRACT.md](docs/REVIEW-CONTRACT.md) lists
    the guarantees, the threats in scope and the risks we accept, among them: a
    genuine but compromised phone; abuse from many addresses without a proxy in
    front; another photo taken from the same spot can read as "looks like".

@@ -12,9 +12,16 @@ export type ErrorAction = 'retry' | 'new_photo' | 'ok' | 'restart_camera';
 
 export type SheetState =
   | { kind: 'sending' }
-  | { kind: 'verified'; photo: PublicPhoto }
+  /** `request`: the photo was taken for a request. `sent`: it is on the request. `not_added`: the request took no more photos. */
+  | { kind: 'verified'; photo: PublicPhoto; request?: 'sent' | 'not_added' }
   | { kind: 'not_verified'; message: string }
   | { kind: 'error'; title: string; message: string; action: ErrorAction };
+
+/** What became of a photo that was taken for a request. */
+const REQUEST_RESULT = {
+  sent: 'The person who sent the request can see this photo now.',
+  not_added: 'This photo is not on the request: the request takes no more photos. You can share the link of the photo.',
+} as const;
 
 /** After this long without an answer, the sheet says that a cancelled photo can still publish. */
 const SLOW_AFTER_MS = 10_000;
@@ -24,7 +31,7 @@ function announcement(state: SheetState): string {
     case 'sending':
       return 'Verifying the photo';
     case 'verified':
-      return state.photo.isTest ? 'Test proof. This is not a real proof.' : 'Verified';
+      return `${state.photo.isTest ? 'Test proof. This is not a real proof.' : 'Verified'}${state.request ? `. ${REQUEST_RESULT[state.request]}` : ''}`;
     case 'not_verified':
       return `Not verified. ${state.message}`;
     case 'error':
@@ -117,6 +124,7 @@ export function ResultSheet({
                 ? 'A development build made this proof. It is not a real proof.'
                 : FINDABLE_NOTE}
             </Text>
+            {state.request ? <Text style={[type.subheadline, styles.text, styles.emphasis]}>{REQUEST_RESULT[state.request]}</Text> : null}
             <Text style={[type.footnote, styles.text]}>{state.photo.isTest ? TEST_PROOF_NOTE : PROOF_LIMITS}</Text>
             <View style={styles.actions}>
               {state.photo.isTest ? (

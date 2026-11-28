@@ -30,6 +30,7 @@ export default function RootLayout() {
         <Stack.Screen name="index" options={{ headerShown: false, contentStyle: { backgroundColor: '#000' } }} />
         <Stack.Screen name="library" options={{ title: 'Photos', headerLargeTitle: true }} />
         <Stack.Screen name="photo/[id]" options={{ title: '' }} />
+        <Stack.Screen name="r/[id]" options={{ title: 'Request' }} />
       </Stack>
     </>
   );

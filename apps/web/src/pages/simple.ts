@@ -1,9 +1,10 @@
+import { REQUEST_MAX_PHOTOS, REQUEST_OPEN_MS } from '@trustphoto/shared';
 import { html } from '../html';
 import { icon } from '../icons';
 import { layout, type SiteConfig } from '../layout';
 
-/** `proof`: a /p/<id> link that has no live proof. `page`: any other unknown address. */
-export function renderNotFound(site: SiteConfig, path: string, kind: 'proof' | 'page' = 'page'): string {
+/** `proof`: a /p/<id> link that has no live proof. `request`: a /r/<id> link that has no request. `page`: any other unknown address. */
+export function renderNotFound(site: SiteConfig, path: string, kind: 'proof' | 'request' | 'page' = 'page'): string {
   return layout(
     site,
     { title: 'Not found — TrustPhoto', description: 'This page is not available.', path, noindex: true },
@@ -14,7 +15,14 @@ export function renderNotFound(site: SiteConfig, path: string, kind: 'proof' | '
   <p class="lead">The link is wrong, or the photo was removed.</p>
   <a class="button button-primary" href="/#check">Check a photo</a>
 </section>`
-      : html`<section class="empty">
+      : kind === 'request'
+        ? html`<section class="empty">
+  ${icon('search', 'empty-icon')}
+  <h1>This request is not available.</h1>
+  <p class="lead">The link is wrong, or the request is old and was removed.</p>
+  <a class="button button-primary" href="/request">Ask for a verified photo</a>
+</section>`
+        : html`<section class="empty">
   ${icon('search', 'empty-icon')}
   <h1>This page is not available.</h1>
   <p class="lead">Check the address.</p>
@@ -48,12 +56,21 @@ export function renderPrivacy(site: SiteConfig): string {
     <li>We do not publish a photo that does not pass.</li>
   </ul>
 
+  <h2>When you ask for a photo, or answer a request</h2>
+  <ul>
+    <li>A request is a link. Anyone who has the link can read the request, see its photos and add a photo. A request takes photos for ${Math.round(REQUEST_OPEN_MS / 86_400_000)} days, and at most ${REQUEST_MAX_PHOTOS} photos.</li>
+    <li>When you make a request, we keep the text you write and the time. We keep no name and no address of the person who made it.</li>
+    <li>When you take a photo for a request, the person who sent the request sees the photo on the page of the request. The photo also gets its own proof page, like every verified photo. The proof page does not show the request.</li>
+    <li>If you delete the photo, it leaves the page of the request. That page then says that a photo was removed.</li>
+  </ul>
+
   <h2>What we keep, and for how long</h2>
   <ul>
     <li><strong>A verified photo:</strong> the public copy and its preview, until you delete the photo.</li>
     <li><strong>Every photo we check, verified or not:</strong> a record with its fingerprints (hashes of the photo and of the motion data), the phone model, the app version, the times and the check results. We keep it as long as TrustPhoto runs, so the same photo or motion can never verify twice. It holds no photo, no motion data and no location.</li>
     <li><strong>We do not keep</strong> the original photo file or the motion data.</li>
     <li><strong>The app install:</strong> a random ID and a hash of its key, as long as TrustPhoto runs. On an iPhone, also the public part of the device key that Apple made for the app, and a counter that the key moves forward with each photo. No name, email or phone number.</li>
+    <li><strong>A request:</strong> its text, its times and which photos are on it, until 30 days after it closes. A request that still shows a photo stays until that photo is deleted. The signed record of a photo that was taken for a request holds a hash of the ID of the request and the time of the request. To remove a request sooner, write to ${contact} with its link.</li>
     <li><strong>Reports:</strong> the reason, the details you write and a keyed hash of your IP address, as long as TrustPhoto runs, so one person cannot report a photo many times.</li>
     <li><strong>Android phone checks:</strong> a keyed hash of your IP address with the install ID, for up to two days, to limit abuse of the Google check.</li>
   </ul>

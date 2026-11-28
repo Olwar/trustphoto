@@ -68,6 +68,12 @@ export function renderHome(site: SiteConfig): string {
   <noscript><p class="note">Turn on JavaScript to check a photo.</p></noscript>
 </section>
 
+<section id="ask" class="ask" aria-labelledby="ask-title">
+  <h2 id="ask-title" class="section-title">Ask for a verified photo</h2>
+  <p class="section-lead">Do you need a photo from someone else? Send them a link. They take the photo in TrustPhoto, and you see it with its proof.</p>
+  <div class="stores"><a class="button button-secondary" href="/request">${icon('link')}<span>Ask for a photo</span></a></div>
+</section>
+
 <section id="claims" class="claims" aria-labelledby="claims-title">
   <h2 id="claims-title" class="section-title">What a proof shows</h2>
   <div class="claim-grid">

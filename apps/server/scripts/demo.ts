@@ -1,8 +1,9 @@
 /**
  * Local demo for screenshots and design review: the real app on an
  * in-memory database, with the two outside services faked (Google's Play
- * Integrity decoder and the vision model). Seeds two verified proofs and
- * one test proof, then prints their URLs.
+ * Integrity decoder and the vision model). Seeds two verified proofs, one
+ * test proof, a request with one photo and an empty request, then prints
+ * their URLs.
  *
  *   npm run demo -w apps/server        (http://localhost:8790)
  */
@@ -31,6 +32,16 @@ for (const [seed, attestation] of [
   });
   const body = res.json();
   console.log(body.status === 'verified' ? `${body.photo.isTest ? 'test proof' : 'verified  '}  ${body.photo.url}` : JSON.stringify(body));
+}
+
+// A request that got one photo, and one that waits for its first.
+for (const [seed, note] of [[4, 'The front of the box, with the label'], [null, 'The scratch on the left door']] as const) {
+  const request = (await h.app.inject({ method: 'POST', url: '/v1/requests', payload: { note } })).json();
+  if (seed !== null) {
+    const nonce = (await h.app.inject({ method: 'POST', url: '/v1/nonce', headers: install.auth, payload: { requestId: request.id } })).json().nonce;
+    await sendCapture(h.app, install, { photo: await landscapePhoto(seed, Date.now() - 800), deviceInfo: device, nonce });
+  }
+  console.log(`request     ${request.url}`);
 }
 
 await h.app.listen({ port: PORT, host: '127.0.0.1' });

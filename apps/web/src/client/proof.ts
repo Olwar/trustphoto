@@ -1,4 +1,4 @@
-/** Proof page: local time, copy and share the link, report the photo. */
+/** Proof page: local time, copy and share the link, report the photo. The request page uses the first three. */
 
 import { formatLocal } from './time';
 
@@ -35,7 +35,7 @@ const shareButton = document.querySelector<HTMLButtonElement>('[data-share]');
 if (shareButton && typeof navigator.share === 'function') {
   shareButton.hidden = false;
   shareButton.addEventListener('click', () => {
-    navigator.share({ title: 'TrustPhoto proof', url: shareButton.dataset.share }).catch(() => undefined);
+    navigator.share({ title: shareButton.dataset.shareTitle ?? 'TrustPhoto proof', url: shareButton.dataset.share }).catch(() => undefined);
   });
 }
 

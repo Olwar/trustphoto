@@ -14,6 +14,7 @@ const ICONS = {
   photos: { ios: 'photo.on.rectangle', android: 'photo_library' },
   info: { ios: 'info.circle.fill', android: 'info' },
   retry: { ios: 'arrow.clockwise', android: 'refresh' },
+  close: { ios: 'xmark', android: 'close' },
 } as const satisfies Record<string, Extract<SymbolViewProps['name'], object>>;
 
 export type IconName = keyof typeof ICONS;

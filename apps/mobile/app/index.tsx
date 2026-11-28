@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, AppState, BackHandler, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useNetworkState } from 'expo-network';
 import * as WebBrowser from 'expo-web-browser';
 import { API_URL } from '@/lib/api';
-import { DELETE_NOTE, MAX_SHOT_AGE_MS, PUBLIC_NOTE, SENDS_NOTE } from '@trustphoto/shared';
+import { DELETE_NOTE, MAX_SHOT_AGE_MS, PUBLIC_NOTE, REQUEST_SEES_NOTE, SENDS_NOTE } from '@trustphoto/shared';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
@@ -18,6 +18,7 @@ import { ApiError, CancelledError, NetworkError } from '@/lib/api';
 import { sendShot, type Shot } from '@/lib/capture';
 import { useMotionRecorder } from '@/lib/motion';
 import { addPhoto, deletePhoto, refreshPhotos, usePhotos } from '@/lib/photos';
+import { appStateChanged, dismissEndedNotice, leaveRequest, useRequestState } from '@/lib/request';
 import { sharePhoto } from '@/lib/share';
 
 const SHOT_AGE_MINUTES = Math.round(MAX_SHOT_AGE_MS / 60_000);
@@ -47,6 +48,8 @@ export default function CameraScreen() {
   const [shot, setShot] = useState<Shot | null>(null);
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const { photos, synced } = usePhotos();
+  /** Set after a request link was opened: the next photos are for that request. */
+  const { active: request, endedByIdle } = useRequestState();
 
   // The camera exists only while this screen is in front: on Android the
   // `active` prop does nothing, and the stack keeps this screen mounted.
@@ -67,6 +70,8 @@ export default function CameraScreen() {
     // Back from Settings: read the camera permission again.
     const sub = AppState.addEventListener('change', (s) => {
       setForeground(s === 'active');
+      // A request does not outlast a long time in the background (lib/request.ts); the viewfinder then says that it ended.
+      appStateChanged(s === 'active');
       if (s === 'active') getPermission().catch(() => undefined);
     });
     return () => sub.remove();
@@ -75,7 +80,7 @@ export default function CameraScreen() {
     refreshPhotos().catch(() => undefined);
   }, []);
 
-  const send = useCallback(async (s: Shot) => {
+  const send = useCallback(async (s: Shot, again = false) => {
     upload.current?.abort();
     const controller = new AbortController();
     upload.current = controller;
@@ -85,7 +90,10 @@ export default function CameraScreen() {
       if (result.status === 'verified') {
         addPhoto(result.photo);
         Haptics.notificationAsync(result.photo.isTest ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-        setSheet({ kind: 'verified', photo: result.photo });
+        // For a request: the server says whether the photo is on it. A full request takes no more, so leave it.
+        const forRequest = s.requestId ? (result.requestId === s.requestId ? 'sent' : 'not_added') : undefined;
+        if (forRequest === 'not_added') leaveRequest(s.requestId);
+        setSheet({ kind: 'verified', photo: result.photo, request: forRequest });
       } else {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => undefined);
         setSheet({ kind: 'not_verified', message: result.message });
@@ -98,6 +106,17 @@ export default function CameraScreen() {
           title: 'Could Not Send',
           message: `Check the connection. Try again within ${SHOT_AGE_MINUTES} minutes. After that, this photo cannot be verified.`,
           action: 'retry',
+        });
+      } else if (err instanceof ApiError && (err.code === 'request_closed' || err.code === 'request_not_found')) {
+        // The request takes no photo. The camera goes back to photos for no request.
+        leaveRequest(s.requestId);
+        // On a first try nothing was sent. An earlier try may have reached TrustPhoto (and can be the photo that closed the request).
+        if (again) refreshPhotos().catch(() => undefined);
+        setSheet({
+          kind: 'error',
+          title: 'Request Closed',
+          message: `${err.message} ${again ? 'Look in Photos: an earlier try can have sent this photo.' : 'This photo was not sent.'}`,
+          action: 'new_photo',
         });
       } else if (err instanceof ApiError && err.code === 'duplicate_photo') {
         setSheet({ kind: 'error', title: 'Already Sent', message: err.message, action: 'ok' });
@@ -123,13 +142,13 @@ export default function CameraScreen() {
       // The file as the camera module saves it, not compressed again by the app: its hash is bound into the device check.
       const picture = await camera.current.takePictureAsync({ quality: 0.95, exif: true });
       // The motion window ends at the shutter press, not when the file is saved.
-      const next: Shot = { uri: picture.uri, samples: takeWindow(captureTimestamp), captureTimestamp, hasGyroscope };
+      const next: Shot = { uri: picture.uri, samples: takeWindow(captureTimestamp), captureTimestamp, hasGyroscope, requestId: request?.id };
       setShot(next);
       void send(next);
     } catch {
       setSheet({ kind: 'error', title: 'Camera Error', message: 'The camera did not take the photo. Try again.', action: 'new_photo' });
     }
-  }, [ready, shot, takeWindow, hasGyroscope, send]);
+  }, [ready, shot, takeWindow, hasGyroscope, send, request]);
 
   const reset = useCallback(() => {
     // A cancelled or failed upload may still have reached the server: look again shortly.
@@ -199,6 +218,54 @@ export default function CameraScreen() {
           />
         ) : null}
         {shot ? <Image source={{ uri: shot.uri }} style={StyleSheet.absoluteFill} contentFit="cover" accessibilityIgnoresInvertColors /> : null}
+        {request && !shot ? (
+          <View style={styles.request}>
+            <View style={styles.requestText}>
+              <Text style={[type.footnote, styles.requestLabel]} numberOfLines={1}>
+                Photo for a request
+              </Text>
+              {request.note ? (
+                <Text style={[type.subheadline, styles.requestNote]} numberOfLines={2}>
+                  “{request.note}”
+                </Text>
+              ) : null}
+              <Text style={[type.footnote, styles.requestLabel]} numberOfLines={3}>
+                {REQUEST_SEES_NOTE}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Leave this request"
+              hitSlop={8}
+              onPress={() =>
+                Alert.alert('Leave This Request?', 'The next photos will not go to this request. To come back, open the link again.', [
+                  { text: 'Stay', style: 'cancel' },
+                  { text: 'Leave', style: 'destructive', onPress: () => leaveRequest(request.id) },
+                ])
+              }
+              style={({ pressed }) => [styles.requestClose, pressed && styles.pressed]}
+            >
+              <Icon name="close" size={16} color="#fff" weight="semibold" />
+            </Pressable>
+          </View>
+        ) : null}
+        {endedByIdle && !request && !shot ? (
+          <View style={styles.request} accessibilityLiveRegion="polite">
+            <View style={styles.requestText}>
+              <Text style={[type.subheadline, styles.requestNote]}>The request ended.</Text>
+              <Text style={[type.footnote, styles.requestLabel]}>TrustPhoto was closed for some time. The next photos go to no request. To come back, open the link again.</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close this message"
+              hitSlop={8}
+              onPress={dismissEndedNotice}
+              style={({ pressed }) => [styles.requestClose, pressed && styles.pressed]}
+            >
+              <Icon name="close" size={16} color="#fff" weight="semibold" />
+            </Pressable>
+          </View>
+        ) : null}
         {offline && !shot ? (
           <View style={styles.hint} pointerEvents="none" accessibilityLiveRegion="polite">
             <Text style={[type.footnote, styles.hintText]}>No connection. A photo must reach TrustPhoto within {SHOT_AGE_MINUTES} minutes to be verified.</Text>
@@ -252,7 +319,7 @@ export default function CameraScreen() {
           bottomInset={insets.bottom}
           onShare={sharePhoto}
           onDone={reset}
-          onRetry={() => (shot ? send(shot) : reset())}
+          onRetry={() => (shot ? send(shot, true) : reset())}
           onCancel={reset}
           onDelete={async (photo) => {
             await deletePhoto(photo.id);
@@ -274,6 +341,11 @@ const styles = StyleSheet.create({
   black: { flex: 1, backgroundColor: '#000' },
   viewfinder: { width: '100%', overflow: 'hidden', backgroundColor: '#111' },
   hint: { position: 'absolute', left: 16, right: 16, bottom: 16, alignItems: 'center' },
+  request: { position: 'absolute', left: 12, right: 12, top: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: 'rgba(0,0,0,0.72)', borderRadius: 16, paddingVertical: 10, paddingLeft: 14, paddingRight: 8 },
+  requestText: { flex: 1, gap: 3 },
+  requestLabel: { color: 'rgba(255,255,255,0.8)' },
+  requestNote: { color: '#fff' },
+  requestClose: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
   hintText: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 12, overflow: 'hidden', textAlign: 'center' },
   controls: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 32, minHeight: CONTROLS_HEIGHT },
   thumb: { width: 48, height: 48, borderRadius: 10, overflow: 'hidden', backgroundColor: p.fill, alignItems: 'center', justifyContent: 'center' },

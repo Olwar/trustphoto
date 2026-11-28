@@ -70,6 +70,13 @@ README.md states them honestly.
   as "looks like". A lookup gives anyone the positions of matching corners of
   up to three photos, with no picture and no link. (Changed 2026-11-25 with
   the search for cropped, mirrored and turned copies.)
+- **Request links** (added 2026-11-28): a request for a photo has no owner.
+  Anyone who has its link can read its note, see its photos and add a photo
+  (at most ten, for seven days). The page states the time between the request
+  and the upload, both from the server clock; it does not state that the shot
+  was taken after the request (a shot can be about five minutes old at the
+  upload). The note is one line of text from anyone, shown as the requester's
+  words; only the operator can remove a request.
 - **Rare storage orphans**: a crash between writing the public files and the
   database commit can leave unlinked files under an unguessable key.
 - **Per-instance memory limits** (rate limits, in-flight uploads).

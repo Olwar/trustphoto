@@ -8,7 +8,7 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "scripts": {
-    "build": "esbuild src/client/check.ts src/client/proof.ts --bundle --minify --format=esm --target=es2020 --outdir=public/assets --sourcemap",
+    "build": "esbuild src/client/check.ts src/client/proof.ts src/client/request.ts --bundle --minify --format=esm --target=es2020 --outdir=public/assets --sourcemap",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

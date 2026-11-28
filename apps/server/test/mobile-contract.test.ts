@@ -18,7 +18,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CaptureResult, SensorSample } from '@trustphoto/shared';
+import type { CaptureResult, PhotoRequest, SensorSample } from '@trustphoto/shared';
 import { makeAppAttestKey } from './appattest.js';
 import { motionTrace, phonePhoto } from './fixtures.js';
 
@@ -134,6 +134,7 @@ interface Shot {
   samples: SensorSample[];
   captureTimestamp: number;
   hasGyroscope: boolean;
+  requestId?: string;
 }
 
 const { createHarness } = await import('./harness.js');
@@ -215,6 +216,26 @@ describe('the app talks to the server', () => {
     const result = await sendShot(await takeShot());
     expect(result).toMatchObject({ status: 'verified', photo: { isTest: false } });
     expect(phone.attested).toHaveLength(attestedBefore + 1);
+  });
+
+  it('a photo for a request: the app opens the request, and the photo lands on it', async () => {
+    platform.OS = 'android';
+    keychain.clear();
+    const made = (await (await fetch(`${process.env.EXPO_PUBLIC_API_URL}/v1/requests`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note: 'The box, closed' }) })).json()) as PhotoRequest;
+    const { readRequest } = (await import(/* @vite-ignore */ join(mobileLib, 'request.ts'))) as { readRequest(id: string): Promise<{ id: string; note: string | null }> };
+    expect(await readRequest(made.id)).toEqual({ id: made.id, note: 'The box, closed' });
+    await expect(readRequest('NoSuchRequest123')).rejects.toMatchObject({ code: 'request_not_found' });
+
+    const result = await (await app()).sendShot({ ...(await takeShot()), requestId: made.id });
+    expect(result).toMatchObject({ status: 'verified', requestId: made.id });
+    if (result.status !== 'verified') return;
+    const read = (await (await fetch(`${process.env.EXPO_PUBLIC_API_URL}/v1/requests/${made.id}`)).json()) as PhotoRequest;
+    expect(read.photos.map((p) => p.id)).toEqual([result.photo.id]);
+
+    // A photo with no request, from the same app, stays on no request.
+    const plain = await (await app()).sendShot(await takeShot());
+    expect(plain.status).toBe('verified');
+    if (plain.status === 'verified') expect(plain.requestId).toBeUndefined();
   });
 
   it('a phone with no device check gets a test proof, never a real one', async () => {

@@ -19,10 +19,12 @@ export interface PhotoRow {
   receipt: Record<string, unknown>;
   signature: string;
   deleted_at: string | Date | null;
+  /** The request this photo was put on (services/requests.ts). Never part of the public photo. */
+  request_id: string | null;
 }
 
 export const PHOTO_COLUMNS =
-  'id, install_id, received_at, original_sha256, public_sha256, phash, width, height, device_label, checks, is_test, receipt, signature, deleted_at';
+  'id, install_id, received_at, original_sha256, public_sha256, phash, width, height, device_label, checks, is_test, receipt, signature, deleted_at, request_id';
 
 export function toPublicPhoto(row: PhotoRow, baseUrl: string): PublicPhoto {
   return {

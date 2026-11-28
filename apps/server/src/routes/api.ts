@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { MAX_PHOTO_BYTES, MAX_SENSOR_SAMPLES, NONCE_TTL_MS, SIMILAR_MAX_DISTANCE, type ApiError, type CaptureBundle, type LookupCandidate, type LookupResult } from '@trustphoto/shared';
+import { isRequestId, MAX_PHOTO_BYTES, MAX_SENSOR_SAMPLES, NONCE_TTL_MS, REQUEST_NOTE_MAX, SIMILAR_MAX_DISTANCE, type ApiError, type CaptureBundle, type LookupCandidate, type LookupResult } from '@trustphoto/shared';
 import { frameOf, judgeBits, MAX_QUERY_KEYS, MIN_AGREEMENT, MIN_DETAIL_CELLS, unpackKeys } from '@trustphoto/shared/copycheck';
 import { FEATURE_SIZE } from '@trustphoto/shared/features';
 import { DETAIL_BITS_HEX, sharedGrid } from '@trustphoto/shared/match';
@@ -9,6 +9,7 @@ import type { Context } from '../context.js';
 import { hmacHex, isPhotoId, newInstallToken, openLookupToken, safeEqualHex, sealLookupToken, sha256Hex } from '../ids.js';
 import { CaptureError, processCapture } from '../services/captures.js';
 import { deleteInstallPhoto, findPhoto, keyCandidates, listInstallPhotos, findPhotoByFile, PAGE_SIZE, phashCandidates, toPublicPhoto } from '../services/photos.js';
+import { createRequest, deleteOldRequests, findRequest, requestState } from '../services/requests.js';
 import { frameGray } from '../images.js';
 import { BusyError, createConcurrencyLimit, createWindowLimit } from '../limits.js';
 import { clientIp } from '../client-ip.js';
@@ -211,14 +212,24 @@ export function registerApi(app: FastifyInstance, ctx: Context): void {
   app.post(
     '/v1/nonce',
     { preHandler: [requireInstall, perInstall('nonce', 60, 10 * 60_000)] },
-    async (request) => {
+    async (request, reply) => {
+      // A photo for a request: the app names the request here, and the nonce carries it into the binding hash.
+      const body = z.object({ requestId: z.string().refine(isRequestId).optional() }).safeParse(request.body ?? {});
+      if (!body.success) return apiError(reply, 400, 'bad_request', 'The request is not valid.');
+      const requestId = body.data.requestId ?? null;
       const nonce = randomUUID();
       const now = ctx.now();
+      if (requestId) {
+        const state = await requestState(ctx.db, requestId, now);
+        if (!state) return apiError(reply, 404, 'request_not_found', 'This request does not exist.');
+        if (state === 'closed') return apiError(reply, 409, 'request_closed', 'This request is closed. It takes no more photos.');
+      }
       // The app clock writes created_at and checks it (services/captures.ts): app/DB clock skew cannot move the window.
-      await ctx.db.query('INSERT INTO capture_nonces (nonce, install_id, created_at) VALUES ($1, $2, $3)', [nonce, request.install!.id, new Date(now)]);
+      await ctx.db.query('INSERT INTO capture_nonces (nonce, install_id, created_at, request_id) VALUES ($1, $2, $3, $4)', [nonce, request.install!.id, new Date(now), requestId]);
       // Spent and expired nonces, and Google-call bookings past their window, have no further use.
       await ctx.db.query('DELETE FROM capture_nonces WHERE created_at < $1', [new Date(now - 86_400_000)]);
       await ctx.db.query('DELETE FROM device_check_attempts WHERE at < $1', [new Date(now - 2 * 86_400_000)]);
+      await deleteOldRequests(ctx.db, now);
       return { nonce };
     },
   );
@@ -288,6 +299,26 @@ export function registerApi(app: FastifyInstance, ctx: Context): void {
     if (!isPhotoId(request.params.id)) return apiError(reply, 404, 'not_found', 'This photo does not exist.');
     const deleted = await deleteInstallPhoto(ctx, request.install!.id, request.params.id, (msg) => request.log.error(msg));
     return deleted ? reply.code(204).send() : apiError(reply, 404, 'not_found', 'This photo does not exist.');
+  });
+
+  app.post(
+    '/v1/requests',
+    // Anyone can make a request: few per address, so the table and the notes stay small.
+    { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } },
+    async (request, reply) => {
+      // One line of plain text from anyone: no control characters, no characters that turn the reading direction.
+      const body = z
+        .object({ note: z.string().trim().max(REQUEST_NOTE_MAX).regex(/^[^\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]*$/).optional() })
+        .safeParse(request.body ?? {});
+      if (!body.success) return apiError(reply, 400, 'bad_request', `Write at most ${REQUEST_NOTE_MAX} characters on one line.`);
+      return reply.code(201).send(await createRequest(ctx, body.data.note || null));
+    },
+  );
+
+  app.get<{ Params: { id: string } }>('/v1/requests/:id', async (request, reply) => {
+    const found = isRequestId(request.params.id) ? await findRequest(ctx, request.params.id) : null;
+    if (!found) return apiError(reply, 404, 'request_not_found', 'This request does not exist.');
+    return reply.header('Cache-Control', 'no-store').send(found);
   });
 
   const phashText = z.string().regex(/^[0-9a-f]{16}$/);

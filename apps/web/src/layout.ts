@@ -68,6 +68,7 @@ ${(meta.scripts ?? []).map((s) => html`<script type="module" src="/assets/${s}">
 <footer class="footer">
   <div class="footer-inner">
     <span>TrustPhoto</span>
+    <a href="/request">Ask for a photo</a>
     <a href="/privacy">Privacy</a>
     <a href="/.well-known/trustphoto-keys.json">Signing key (for developers)</a>
   </div>

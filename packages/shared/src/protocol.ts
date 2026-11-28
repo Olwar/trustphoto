@@ -81,8 +81,49 @@ export interface PublicPhoto {
 export type NotVerifiedReason = 'screen' | 'blank' | 'motion' | 'device' | 'clock' | 'stale' | 'checks';
 
 export type CaptureResult =
-  | { status: 'verified'; photo: PublicPhoto }
+  /** `requestId`: the request this photo was put on. Not set: the photo is on no request. */
+  | { status: 'verified'; photo: PublicPhoto; requestId?: string }
   | { status: 'not_verified'; reason: NotVerifiedReason; message: string };
+
+/** The longest note of a request, in characters. */
+export const REQUEST_NOTE_MAX = 140;
+/** A request takes photos for this long after it was made. */
+export const REQUEST_OPEN_MS = 7 * 86_400_000;
+/** A request takes at most this many photos. */
+export const REQUEST_MAX_PHOTOS = 10;
+
+/** The ID of a request: 16 base62 characters, about 95 bits. */
+export const isRequestId = (value: string): boolean => /^[0-9A-Za-z]{16}$/.test(value);
+
+/**
+ * A request for a verified photo: one person makes it on the website and
+ * sends its link; another person opens the link in the app and takes the
+ * photo. The link is the only key: anyone who has it can read the request,
+ * see its photos and add a photo.
+ */
+export interface PhotoRequest {
+  id: string;
+  /** The request page. */
+  url: string;
+  /** What the requester wrote, or null. */
+  note: string | null;
+  /** ISO time the server made the request. */
+  createdAt: string;
+  /** ISO time after which the request takes no more photos. */
+  closesAt: string;
+  /** It still takes photos. */
+  open: boolean;
+  /** Oldest first. */
+  photos: PublicPhoto[];
+  /** Photos that were on the request and were removed since. */
+  removed: number;
+}
+
+/** Said in the app before a shot for a request, and on the request page. */
+export const REQUEST_SEES_NOTE = 'The person who sent this request will see the photo.';
+
+/** What a request adds to a proof, and what it does not. */
+export const REQUEST_LIMITS = 'A proof does not show that the photo is what the request asks for. Look at the photo.';
 
 export const NOT_VERIFIED_MESSAGES: Record<NotVerifiedReason, string> = {
   screen: 'This looks like a photo of a screen. Take a photo of the real scene.',

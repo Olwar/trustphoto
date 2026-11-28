@@ -36,6 +36,7 @@ import { inspectImage, makePublicImages, MAX_PIXELS, type PublicImages } from '.
 import { hmacHex, newPhotoId, sha256Hex } from '../ids.js';
 import { photoKeys } from '../storage.js';
 import { featureColumns, findPhotoByCapture, toPublicPhoto, type PhotoRow } from './photos.js';
+import { takeRequestPlace } from './requests.js';
 
 /** A request the server refuses before any verdict; the route maps it to an HTTP status. */
 export class CaptureError extends Error {
@@ -122,16 +123,18 @@ export async function processCapture(
 
   // Single use, and only within NONCE_TTL_MS of when the upload started, so
   // a slow connection does not expire an honest capture.
-  const { rows: nonceRows } = await ctx.db.query(
+  const { rows: nonceRows } = await ctx.db.query<{ request_id: string | null }>(
     `UPDATE capture_nonces SET used_at = now()
       WHERE nonce = $1 AND install_id = $2 AND used_at IS NULL AND created_at >= $3
-      RETURNING nonce`,
+      RETURNING request_id`,
     // created_at is written from the same app clock (routes/api.ts), so app/DB clock skew cannot move the window.
     [bundle.nonce, installId, new Date(args.requestStartedAt - NONCE_TTL_MS)],
   );
   if (nonceRows.length === 0) {
     throw new CaptureError(400, 'nonce_invalid', 'The upload took too long. Try again.');
   }
+  // The request that the app named when it got this nonce (routes/api.ts). The nonce is in the binding hash.
+  const requestId = nonceRows[0].request_id;
 
   const sensorDigest = computeSensorDigest(samples);
   const fingerprint = ctx.checks.motionFingerprint(samples);
@@ -238,7 +241,7 @@ export async function processCapture(
       if (screen.failed) throw outage(tryAgain('checks_unavailable', 'We could not finish the checks. Try again.'));
       const decision = ctx.checks.decide({ analysis, attestation, requireAttestation: ctx.cfg.requireAttestation, screen });
       if (decision.status !== 'verified') return record(decision, analysis);
-      return publish(ctx, { captureId, installId, receivedAt, imageSha256, sensorDigest, fingerprint, bundle, attestation, analysis, screen, images, decision }).catch(
+      return publish(ctx, { captureId, installId, requestId, receivedAt, imageSha256, sensorDigest, fingerprint, bundle, attestation, analysis, screen, images, decision }).catch(
         (err: unknown) => {
           if (err instanceof StorageError) throw outage(tryAgain('storage_unavailable', 'We could not save the photo. Try again.'));
           return conflict(err);
@@ -336,6 +339,8 @@ async function publish(
   c: {
     captureId: string;
     installId: string;
+    /** The request to put the photo on, if it still has a place. */
+    requestId: string | null;
     receivedAt: number;
     imageSha256: string;
     sensorDigest: string;
@@ -364,8 +369,9 @@ async function publish(
     receipt: {},
     signature: '',
     deleted_at: null,
+    request_id: null,
   };
-  row.receipt = {
+  const receipt = {
     type: 'trustphoto.receipt',
     v: 1,
     id,
@@ -379,7 +385,6 @@ async function publish(
     test: row.is_test,
     keyId: ctx.signer.keyId,
   };
-  row.signature = ctx.signer.sign(row.receipt);
 
   try {
     await Promise.all([
@@ -389,13 +394,19 @@ async function publish(
       throw new StorageError(err instanceof Error ? err.message : String(err));
     });
     await ctx.db.transaction(async (tx) => {
+      // Decided here, under the request's row lock, and then signed: the receipt names a request only when the photo is on it.
+      const request = c.requestId ? await takeRequestPlace(tx, c.requestId) : null;
+      row.request_id = request?.id ?? null;
+      // A hash of the request ID: the receipt is public, and the request link must stay with the people who have it.
+      row.receipt = request ? { ...receipt, request: { idSha256: sha256Hex(request.id), createdAt: request.createdAt } } : receipt;
+      row.signature = ctx.signer.sign(row.receipt);
       await tx.query(INSERT_CAPTURE, captureRow({ ...c, id: c.captureId, decision: c.decision }));
       await tx.query(
         `INSERT INTO photos (id, capture_id, install_id, received_at, original_sha256, public_sha256, phash, width, height,
-            device_label, checks, is_test, receipt, signature, feature_keys, feature_x, feature_y)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::int4[], $16::int2[], $17::int2[])`,
+            device_label, checks, is_test, receipt, signature, feature_keys, feature_x, feature_y, request_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::int4[], $16::int2[], $17::int2[], $18)`,
         [id, c.captureId, c.installId, row.received_at, row.original_sha256, row.public_sha256, row.phash, row.width, row.height,
-          row.device_label, JSON.stringify(row.checks), row.is_test, JSON.stringify(row.receipt), row.signature, ...featureColumns(c.images.code)],
+          row.device_label, JSON.stringify(row.checks), row.is_test, JSON.stringify(row.receipt), row.signature, ...featureColumns(c.images.code), row.request_id],
       );
     });
   } catch (err) {
@@ -405,7 +416,11 @@ async function publish(
     if (!committed) await Promise.allSettled([ctx.storage.delete(photoKeys.display(id)), ctx.storage.delete(photoKeys.preview(id))]);
     throw err;
   }
-  return { status: 'verified', photo: toPublicPhoto(row, ctx.cfg.publicBaseUrl) };
+  return verified(ctx, row);
+}
+
+function verified(ctx: Context, row: PhotoRow): CaptureResult {
+  return { status: 'verified', photo: toPublicPhoto(row, ctx.cfg.publicBaseUrl), ...(row.request_id ? { requestId: row.request_id } : {}) };
 }
 
 function notVerified(reason: NotVerifiedReason): CaptureResult {
@@ -424,7 +439,7 @@ async function earlierResult(ctx: Context, installId: string, imageSha256: strin
   const photo = await findPhotoByCapture(ctx.db, capture.id);
   // Verified once, deleted by its owner since: it does not come back.
   if (!photo) throw new CaptureError(409, 'duplicate_photo', 'You deleted this photo. Take a new one.');
-  return { status: 'verified', photo: toPublicPhoto(photo, ctx.cfg.publicBaseUrl) };
+  return verified(ctx, photo);
 }
 
 /**

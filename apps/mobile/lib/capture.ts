@@ -27,6 +27,8 @@ export interface Shot {
   samples: SensorSample[];
   captureTimestamp: number;
   hasGyroscope: boolean;
+  /** The request this photo is for (lib/request.ts). Not set: a photo for no request. */
+  requestId?: string;
 }
 
 async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -49,7 +51,13 @@ export async function sendShot(shot: Shot, signal?: AbortSignal): Promise<Captur
 
   const attempt = async (install: Install, newKey: boolean): Promise<CaptureResult> => {
     await prepareCommitment(install, { newKey });
-    const { nonce } = await apiFetch<{ nonce: string }>('/v1/nonce', { method: 'POST', token: install.token, signal });
+    // The request travels with the nonce only: the nonce is in the binding hash, so the device check covers the request.
+    const { nonce } = await apiFetch<{ nonce: string }>('/v1/nonce', {
+      method: 'POST',
+      token: install.token,
+      signal,
+      ...(shot.requestId ? { body: JSON.stringify({ requestId: shot.requestId }) } : {}),
+    });
     const bindingHash = computeBindingHash({
       installId: install.installId,
       nonce,

@@ -1,8 +1,10 @@
 import type { FastifyInstance } from 'fastify';
-import { renderHome, renderNotFound, renderPrivacy, renderProof, type SiteConfig } from '@trustphoto/web';
+import { renderHome, renderNotFound, renderPrivacy, renderProof, renderRequest, renderRequestForm, type SiteConfig } from '@trustphoto/web';
 import type { Context } from '../context.js';
 import { isPhotoId } from '../ids.js';
 import { findPhoto, toPublicPhoto } from '../services/photos.js';
+import { isRequestId } from '@trustphoto/shared';
+import { findRequest } from '../services/requests.js';
 import { photoKeys } from '../storage.js';
 
 const PAGE_CACHE = 'public, max-age=60';
@@ -15,6 +17,18 @@ export function registerWeb(app: FastifyInstance, ctx: Context, site: SiteConfig
   app.get('/privacy', async (_request, reply) =>
     reply.type('text/html; charset=utf-8').header('Cache-Control', PAGE_CACHE).send(renderPrivacy(site)),
   );
+
+  app.get('/request', async (_request, reply) =>
+    reply.type('text/html; charset=utf-8').header('Cache-Control', PAGE_CACHE).send(renderRequestForm(site)),
+  );
+
+  // Not cached: the page changes when a photo arrives, and the link is a key that no shared cache must hold.
+  app.get<{ Params: { id: string } }>('/r/:id', async (request, reply) => {
+    const found = isRequestId(request.params.id) ? await findRequest(ctx, request.params.id) : null;
+    reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store');
+    if (!found) return reply.code(404).send(renderNotFound(site, `/r/${request.params.id}`, 'request'));
+    return reply.send(renderRequest(site, found));
+  });
 
   app.get<{ Params: { id: string }; Querystring: { from?: string } }>('/p/:id', async (request, reply) => {
     const row = isPhotoId(request.params.id) ? await findPhoto(ctx.db, request.params.id) : null;

@@ -9,11 +9,19 @@ import { registerApi } from './routes/api.js';
 import { registerWeb } from './routes/web.js';
 import { clientIp } from './client-ip.js';
 
+/**
+ * The path that a request log line carries: no query string, and no request
+ * ID. A request link is a key (services/requests.ts), so it stays out of the log.
+ */
+export function logPath(url: string): string {
+  return url.split('?')[0].replace(/^(\/r\/|\/v1\/requests\/)[^/]+/, '$1-');
+}
+
 export async function buildApp(ctx: Context, opts: { site: SiteConfig; publicDir: string; logger?: boolean }): Promise<FastifyInstance> {
   const app = Fastify({
     // Request logs carry the method and the path only: no client address, no headers.
     logger: opts.logger
-      ? { serializers: { req: (req: { method: string; url: string }) => ({ method: req.method, url: req.url.split('?')[0] }) } }
+      ? { serializers: { req: (req: { method: string; url: string }) => ({ method: req.method, url: logPath(req.url) }) } }
       : false,
     bodyLimit: 64 * 1024,
     // requestTimeout ends slow uploads (the whole request must arrive within it). The idle-socket

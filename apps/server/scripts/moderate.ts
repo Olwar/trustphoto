@@ -5,6 +5,7 @@
  *   npm run moderate -w apps/server -- reports            open reports, most reported first
  *   npm run moderate -w apps/server -- remove <photoId>   take a proof down and delete its files
  *   npm run moderate -w apps/server -- dismiss <photoId>  close the reports of a photo that stays
+ *   npm run moderate -w apps/server -- remove-request <requestId>   delete a request (its link and its text)
  */
 
 import { join } from 'node:path';
@@ -13,6 +14,7 @@ import { loadConfig } from '../src/config.js';
 import { migrate, openDb, type Db } from '../src/db/index.js';
 import { localStorage, photoKeys, s3Storage, type Storage } from '../src/storage.js';
 import { isPhotoId } from '../src/ids.js';
+import { isRequestId } from '@trustphoto/shared';
 
 export async function openReports(db: Db) {
   const { rows } = await db.query<{ photo_id: string; reports: number; reasons: string[]; details: string[] | null; first: Date }>(
@@ -39,6 +41,12 @@ export async function dismissReports(db: Db, id: string): Promise<number> {
   return rows.length;
 }
 
+/** Deletes a request: its page and its text are gone. Its photos keep their own proof pages; remove those one by one. */
+export async function removeRequest(db: Db, id: string): Promise<boolean> {
+  const { rows } = await db.query('DELETE FROM photo_requests WHERE id = $1 RETURNING id', [id]);
+  return rows.length === 1;
+}
+
 async function main(): Promise<void> {
   const [command, id] = process.argv.slice(2);
   const cfg = loadConfig();
@@ -63,8 +71,10 @@ async function main(): Promise<void> {
           process.exitCode = 1;
         }
       } else console.log(`Closed ${await dismissReports(db, id)} report(s) for ${id}.`);
+    } else if (command === 'remove-request' && id && isRequestId(id)) {
+      console.log((await removeRequest(db, id)) ? `Deleted the request ${id}. Its photos keep their proof pages.` : `There is no request ${id}.`);
     } else {
-      console.log('Usage: moderate reports | remove <photoId> | dismiss <photoId>');
+      console.log('Usage: moderate reports | remove <photoId> | dismiss <photoId> | remove-request <requestId>');
       process.exitCode = 1;
     }
   } finally {

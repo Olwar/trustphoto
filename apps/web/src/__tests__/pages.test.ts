@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { INCONCLUSIVE_NOTE, PROOF_LIMITS, TEST_PROOF_NOTE, type PublicPhoto } from '@trustphoto/shared';
+import { INCONCLUSIVE_NOTE, PROOF_LIMITS, REQUEST_LIMITS, REQUEST_SEES_NOTE, TEST_PROOF_NOTE, type PhotoRequest, type PublicPhoto } from '@trustphoto/shared';
 import { html, raw } from '../html';
-import { formatUtc, renderHome, renderNotFound, renderPrivacy, renderProof } from '../index';
+import { formatDelay, formatUtc, renderHome, renderNotFound, renderPrivacy, renderProof, renderRequest, renderRequestForm } from '../index';
 
 const site = { baseUrl: 'https://trustphoto.test', appStoreUrl: null, playStoreUrl: null, operator: 'Example Oy', contactEmail: 'privacy@example.com', visionProvider: 'Example Vision, in the EU' };
 const photo: PublicPhoto = {
@@ -87,7 +87,97 @@ describe('privacy page', () => {
   });
 });
 
+describe('request pages', () => {
+  const released = { ...site, playStoreUrl: 'https://play.google.com/store/apps/details?id=x' };
+  const request: PhotoRequest = {
+    id: 'Req4567890abcdEF',
+    url: 'https://trustphoto.test/r/Req4567890abcdEF',
+    note: '<script>alert(1)</script> the front',
+    createdAt: '2026-11-24T13:51:00.000Z',
+    closesAt: '2026-12-01T13:51:00.000Z',
+    open: true,
+    photos: [],
+    removed: 0,
+  };
+
+  it('says how long after the request a photo came, rounded down', () => {
+    expect(formatDelay(59_000)).toBe('less than a minute');
+    expect(formatDelay(60_000)).toBe('1 minute');
+    expect(formatDelay(12 * 60_000 + 59_000)).toBe('12 minutes');
+    expect(formatDelay(60 * 60_000)).toBe('1 hour');
+    expect(formatDelay(47 * 3_600_000)).toBe('47 hours');
+    expect(formatDelay(3 * 86_400_000 + 5)).toBe('3 days');
+  });
+
+  it('shows the note as text of the requester, never as markup', () => {
+    const page = renderRequest(released, request);
+    expect(page).not.toContain('<script>alert(1)</script>');
+    expect(page).toContain('&lt;script&gt;alert(1)&lt;/script&gt; the front');
+    expect(page).toContain('The person who made this request wrote:');
+  });
+
+  it('tells the person who takes the photo who will see it, and what a proof does not show', () => {
+    const page = renderRequest(released, request);
+    expect(page).toContain(REQUEST_SEES_NOTE);
+    expect(page).toContain(REQUEST_LIMITS);
+    expect(page).toContain(PROOF_LIMITS);
+    expect(page).toContain('href="trustphoto://r/Req4567890abcdEF"');
+    expect(page).toContain('<meta name="robots" content="noindex">');
+  });
+
+  it('states the time between the request and each photo, from the two server times', () => {
+    const page = renderRequest(released, { ...request, photos: [photo] });
+    expect(page).toContain('12 minutes after this request was made.');
+    expect(page).toContain('badge-verified');
+    expect(page).toContain('href="/p/Abc123Def456"');
+  });
+
+  it('never shows a test proof as verified', () => {
+    const page = renderRequest(released, { ...request, photos: [{ ...photo, isTest: true }] });
+    expect(page).toContain('Test proof');
+    expect(page).toContain('It is not a real proof.');
+    expect(page).not.toContain('badge-verified');
+  });
+
+  it('puts the way to answer first while there is no photo, and the photos first after that', () => {
+    const empty = renderRequest(released, request);
+    expect(empty.indexOf('Take the photo')).toBeLessThan(empty.indexOf('id="photos-title"'));
+    expect(empty).toContain('data-state="0:0"');
+    expect(empty).toContain('If nothing happens, the app is not on this phone.');
+    const withPhoto = renderRequest(released, { ...request, photos: [photo], removed: 2 });
+    expect(withPhoto.indexOf('id="photos-title"')).toBeLessThan(withPhoto.indexOf('Take the photo'));
+    expect(withPhoto).toContain('data-state="1:2"');
+    expect(withPhoto).toContain('<h2 id="send" tabindex="-1">Send this link</h2>');
+  });
+
+  it('a closed request offers no way to add a photo', () => {
+    const page = renderRequest(released, { ...request, open: false });
+    expect(page).toContain('This request is closed.');
+    expect(page).not.toContain('trustphoto://');
+    expect(page).not.toContain('data-copy');
+    expect(page).toContain('data-open="false"');
+  });
+
+  it('says that the app is not out yet, where a request is made and where it is answered', () => {
+    const notOut = 'The app is not in the app stores yet.';
+    expect(renderRequestForm(site)).toContain(notOut);
+    expect(renderRequest(site, request)).toContain(notOut);
+    expect(renderRequestForm(released)).not.toContain(notOut);
+    expect(renderRequest(released, request)).not.toContain(notOut);
+  });
+
+  it('the form says who can see a request', () => {
+    const page = renderRequestForm(released);
+    expect(page).toContain('Anyone who has the link can read the request, see its photos and add a photo.');
+    expect(page).toContain('The other person sees this text.');
+  });
+});
+
 describe('not found', () => {
+  it('names a missing request on request links', () => {
+    expect(renderNotFound(site, '/r/x', 'request')).toContain('This request is not available.');
+  });
+
   it('blames a missing proof only on proof links', () => {
     expect(renderNotFound(site, '/p/x', 'proof')).toContain('This proof is not available.');
     expect(renderNotFound(site, '/about')).toContain('This page is not available.');
